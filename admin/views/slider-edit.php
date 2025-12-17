@@ -42,6 +42,27 @@ $slide_types = My_Slider_Slide_Types::get_slide_types();
 							</tr>
 							<tr>
 								<th scope="row">
+									<label for="slider-show-name"><?php esc_html_e( 'Display Slider Name', 'my-slider' ); ?></label>
+								</th>
+								<td>
+									<label>
+										<input type="checkbox" id="slider-show-name" name="settings[show_name]" value="1" <?php checked( isset( $settings['show_name'] ) ? $settings['show_name'] : true ); ?> />
+										<?php esc_html_e( 'Show slider name on frontend', 'my-slider' ); ?>
+									</label>
+									<p class="description"><?php esc_html_e( 'Display the slider name above the slider on the frontend.', 'my-slider' ); ?></p>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row">
+									<label for="slider-custom-class"><?php esc_html_e( 'Custom CSS Class', 'my-slider' ); ?></label>
+								</th>
+								<td>
+									<input type="text" id="slider-custom-class" name="settings[custom_class]" value="<?php echo esc_attr( isset( $settings['custom_class'] ) ? $settings['custom_class'] : '' ); ?>" class="regular-text" />
+									<p class="description"><?php esc_html_e( 'Add a custom CSS class to the slider section wrapper. Separate multiple classes with spaces.', 'my-slider' ); ?></p>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row">
 									<label for="slider-autoplay"><?php esc_html_e( 'Autoplay', 'my-slider' ); ?></label>
 								</th>
 								<td>

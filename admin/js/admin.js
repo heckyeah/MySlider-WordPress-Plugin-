@@ -13,13 +13,27 @@
 		},
 		
 		bindEvents: function() {
-			// Create slider modal
-			$(document).on('click', '#myslider-create-slider', this.openCreateModal);
-			$(document).on('click', '.myslider-modal-close, .myslider-modal-cancel', this.closeModal);
-			$(document).on('submit', '#myslider-create-form', this.createSlider);
-			
-			// Height setting change handler
-			$(document).on('change', '#slider-height', this.handleHeightChange);
+		// Create slider modal
+		$(document).on('click', '#myslider-create-slider', this.openSliderTypeModal);
+		$(document).on('click', '.myslider-slider-type-card', this.selectSliderType);
+		$(document).on('click', '.myslider-modal-close, .myslider-modal-cancel', this.closeModal);
+		$(document).on('submit', '#myslider-create-form', this.createSlider);
+		$(document).on('submit', '#myslider-woocommerce-form', this.createWooCommerceSlider);
+		
+		// Tab switching
+		$(document).on('click', '.myslider-tab-button', this.switchTab);
+		
+		// Product preview
+		$(document).on('click', '#myslider-refresh-products', this.refreshProducts);
+		$(document).on('change', '#woocommerce-categories-edit, #woocommerce-colors-edit, #woocommerce-price-min-edit, #woocommerce-price-max-edit, #woocommerce-on-sale-edit', this.debounceProductsUpdate);
+		
+		// Height setting change handler
+		$(document).on('change', '#slider-height', this.handleHeightChange);
+		
+		// Load products on page load if we're on WooCommerce slider edit page
+		if ($('#tab-product-filters').length) {
+			this.loadProducts();
+		}
 			
 			// Copy shortcode
 			$(document).on('click', '.myslider-copy-shortcode', this.copyShortcode);
@@ -29,6 +43,7 @@
 			
 			// Save slider settings
 			$(document).on('submit', '#myslider-settings-form', this.saveSliderSettings);
+			$(document).on('submit', '#myslider-woocommerce-settings-form', this.saveWooCommerceSettings);
 			
 			// Add slide
 			$(document).on('click', '#myslider-add-slide', this.openSlideTypeModal);
@@ -69,43 +84,105 @@
 			}
 		},
 		
-		openCreateModal: function(e) {
-			e.preventDefault();
+	openSliderTypeModal: function(e) {
+		e.preventDefault();
+		$('#myslider-slider-type-modal').fadeIn(200);
+	},
+	
+	selectSliderType: function() {
+		var sliderType = $(this).data('slider-type');
+		$('#myslider-slider-type-modal').fadeOut(200);
+		
+		if (sliderType === 'woocommerce') {
+			$('#myslider-woocommerce-settings-modal').fadeIn(200);
+			$('#woocommerce-slider-name').focus();
+		} else {
 			$('#myslider-create-modal').fadeIn(200);
+			$('#slider-type').val('normal');
 			$('#slider-name').focus();
-		},
+		}
+	},
+	
+	openCreateModal: function(e) {
+		e.preventDefault();
+		$('#myslider-create-modal').fadeIn(200);
+		$('#slider-name').focus();
+	},
 		
-		closeModal: function() {
-			$('.myslider-modal').fadeOut(200);
-			$('#myslider-slide-editor-form')[0]?.reset();
-			$('#myslider-slide-editor-fields').html('<p class="myslider-editor-message">Please select a slide type first.</p>');
-		},
+	closeModal: function() {
+		$('.myslider-modal').fadeOut(200);
+		$('#myslider-slide-editor-form')[0]?.reset();
+		$('#myslider-slide-editor-fields').html('<p class="myslider-editor-message">Please select a slide type first.</p>');
+		$('#myslider-create-form')[0]?.reset();
+		$('#myslider-woocommerce-form')[0]?.reset();
+	},
 		
-		createSlider: function(e) {
-			e.preventDefault();
-			
-			var formData = {
-				action: 'myslider_create_slider',
-				nonce: mySliderAdmin.nonce,
-				name: $('#slider-name').val()
-			};
-			
-			$.ajax({
-				url: mySliderAdmin.ajaxUrl,
-				type: 'POST',
-				data: formData,
-				success: function(response) {
-					if (response.success) {
-						window.location.href = response.data.redirect;
-					} else {
-						alert(response.data.message || mySliderAdmin.strings.error);
-					}
-				},
-				error: function() {
-					alert(mySliderAdmin.strings.error);
+	createSlider: function(e) {
+		e.preventDefault();
+		
+		var formData = {
+			action: 'myslider_create_slider',
+			nonce: mySliderAdmin.nonce,
+			name: $('#slider-name').val(),
+			slider_type: $('#slider-type').val() || 'normal'
+		};
+		
+		$.ajax({
+			url: mySliderAdmin.ajaxUrl,
+			type: 'POST',
+			data: formData,
+			success: function(response) {
+				if (response.success) {
+					window.location.href = response.data.redirect;
+				} else {
+					alert(response.data.message || mySliderAdmin.strings.error);
 				}
-			});
-		},
+			},
+			error: function() {
+				alert(mySliderAdmin.strings.error);
+			}
+		});
+	},
+	
+	createWooCommerceSlider: function(e) {
+		e.preventDefault();
+		
+		// Collect WooCommerce settings
+		var woocommerceSettings = {
+			categories: $('#woocommerce-categories').val() || [],
+			colors: $('#woocommerce-colors').val() || [],
+			price_min: $('#woocommerce-price-min').val() || '',
+			price_max: $('#woocommerce-price-max').val() || '',
+			on_sale: $('#woocommerce-on-sale').is(':checked'),
+			limit: $('#woocommerce-limit').val() || 10,
+			orderby: $('#woocommerce-orderby').val() || 'date',
+			order: $('#woocommerce-order').val() || 'DESC'
+		};
+		
+		var formData = {
+			action: 'myslider_create_slider',
+			nonce: mySliderAdmin.nonce,
+			name: $('#woocommerce-slider-name').val(),
+			slider_type: 'woocommerce',
+			woocommerce_settings: woocommerceSettings
+		};
+		
+		$.ajax({
+			url: mySliderAdmin.ajaxUrl,
+			type: 'POST',
+			data: formData,
+			success: function(response) {
+				if (response.success) {
+					window.location.href = response.data.redirect;
+				} else {
+					alert(response.data.message || mySliderAdmin.strings.error);
+				}
+			},
+			error: function() {
+				alert(mySliderAdmin.strings.error);
+			}
+		});
+	},
 		
 		copyShortcode: function(e) {
 			e.preventDefault();
@@ -168,15 +245,57 @@
 				heightValue = vhValue + 'vh';
 			}
 			
+			// Check if using new navigation_type dropdown (WooCommerce slider) or old checkboxes (normal slider)
+			var $navigationType = $('#slider-navigation-type');
+			var navigation = false;
+			var pagination = false;
+			var navigationType = null;
+			
+			if ($navigationType.length) {
+				// New navigation type dropdown
+				navigationType = $navigationType.val() || 'both';
+				if (navigationType === 'both' || navigationType === 'arrows') {
+					navigation = true;
+				}
+				if (navigationType === 'both' || navigationType === 'dots') {
+					pagination = true;
+				}
+			} else {
+				// Old checkbox approach (normal slider)
+				navigation = $('#slider-navigation').is(':checked');
+				pagination = $('#slider-pagination').is(':checked');
+			}
+			
 			var settings = {
 				autoplay: $('#slider-autoplay').is(':checked'),
 				speed: parseInt($('#slider-speed').val()) || 3000,
-				navigation: $('#slider-navigation').is(':checked'),
-				pagination: $('#slider-pagination').is(':checked'),
+				navigation: navigation,
+				pagination: pagination,
 				loop: $('#slider-loop').is(':checked'),
 				effect: $('#slider-effect').val(),
-				height: heightValue
+				height: heightValue,
+				show_name: $('#slider-show-name').is(':checked'),
+				custom_class: $('#slider-custom-class').val() || ''
 			};
+			
+			// Add navigation_type if using new dropdown
+			if (navigationType !== null) {
+				settings.navigation_type = navigationType;
+			}
+			
+			// Add slides per view if fields exist (WooCommerce slider)
+			var $slidesDesktop = $('#slider-slides-desktop');
+			if ($slidesDesktop.length) {
+				settings.slides_per_view = {
+					desktop: parseFloat($slidesDesktop.val()) || 4,
+					tablet: parseFloat($('#slider-slides-tablet').val()) || 3,
+					mobile: parseFloat($('#slider-slides-mobile').val()) || 1
+				};
+				settings.space_between = parseInt($('#slider-space-between').val()) || 20;
+				settings.speed_transition = parseInt($('#slider-speed-transition').val()) || 600;
+				settings.grab_cursor = $('#slider-grab-cursor').is(':checked');
+				settings.centered_slides = $('#slider-center-mode').is(':checked');
+			}
 			
 			var formData = {
 				action: 'myslider_update_slider',
@@ -636,6 +755,130 @@
 			} else {
 				$('#slider-height-custom-row').hide();
 			}
+		},
+		
+		switchTab: function(e) {
+			e.preventDefault();
+			var $button = $(this);
+			var tabId = $button.data('tab');
+			
+			// Remove active class from all buttons and content
+			$('.myslider-tab-button').removeClass('active');
+			$('.myslider-tab-content').removeClass('active');
+			
+			// Add active class to clicked button and corresponding content
+			$button.addClass('active');
+			$('#tab-' + tabId).addClass('active');
+		},
+		
+		saveWooCommerceSettings: function(e) {
+			e.preventDefault();
+			
+			var woocommerceSettings = {
+				categories: $('#woocommerce-categories-edit').val() || [],
+				colors: $('#woocommerce-colors-edit').val() || [],
+				price_min: $('#woocommerce-price-min-edit').val() || '',
+				price_max: $('#woocommerce-price-max-edit').val() || '',
+				on_sale: $('#woocommerce-on-sale-edit').is(':checked'),
+				limit: $('#woocommerce-limit-edit').val() || 10,
+				orderby: $('#woocommerce-orderby-edit').val() || 'date',
+				order: $('#woocommerce-order-edit').val() || 'DESC'
+			};
+			
+			var formData = {
+				action: 'myslider_update_woocommerce_settings',
+				nonce: mySliderAdmin.nonce,
+				slider_id: $('input[name="slider_id"]').val(),
+				woocommerce_settings: woocommerceSettings
+			};
+			
+			$.ajax({
+				url: mySliderAdmin.ajaxUrl,
+				type: 'POST',
+				data: formData,
+				success: function(response) {
+					if (response.success) {
+						alert(mySliderAdmin.strings.sliderSaved || 'Settings saved successfully!');
+						// Refresh products after saving
+						MySliderAdmin.loadProducts();
+					} else {
+						alert(response.data.message || mySliderAdmin.strings.error);
+					}
+				},
+				error: function() {
+					alert(mySliderAdmin.strings.error);
+				}
+			});
+		},
+		
+		getWooCommerceSettings: function() {
+			return {
+				categories: $('#woocommerce-categories-edit').val() || [],
+				colors: $('#woocommerce-colors-edit').val() || [],
+				price_min: $('#woocommerce-price-min-edit').val() || '',
+				price_max: $('#woocommerce-price-max-edit').val() || '',
+				on_sale: $('#woocommerce-on-sale-edit').is(':checked')
+			};
+		},
+		
+		loadProducts: function() {
+			var woocommerceSettings = MySliderAdmin.getWooCommerceSettings();
+			var $preview = $('#myslider-product-preview');
+			var $count = $preview.find('.myslider-product-count');
+			var $list = $preview.find('.myslider-product-list');
+			
+			$count.html('<strong>' + (mySliderAdmin.strings.loading || 'Loading...') + '</strong>');
+			$list.html('');
+			
+			$.ajax({
+				url: mySliderAdmin.ajaxUrl,
+				type: 'POST',
+				data: {
+					action: 'myslider_get_woocommerce_products',
+					nonce: mySliderAdmin.nonce,
+					woocommerce_settings: woocommerceSettings
+				},
+				success: function(response) {
+					if (response.success) {
+						var count = response.data.count || 0;
+						var products = response.data.products || [];
+						
+						// Update count
+						var countText = count === 1 ? 
+							'<strong>' + count + ' ' + (mySliderAdmin.strings.product || 'product') + '</strong>' :
+							'<strong>' + count + ' ' + (mySliderAdmin.strings.products || 'products') + '</strong>';
+						$count.html(countText);
+						
+						// Update product list
+						if (products.length > 0) {
+							var $ul = $('<ul class="myslider-product-names"></ul>');
+							products.forEach(function(product) {
+								$ul.append('<li>' + $('<div>').text(product.name).html() + '</li>');
+							});
+							$list.html($ul);
+						} else {
+							$list.html('<p class="description">' + (mySliderAdmin.strings.noProducts || 'No products match the current filters.') + '</p>');
+						}
+					} else {
+						$count.html('<strong style="color: #d63638;">' + (response.data.message || mySliderAdmin.strings.error) + '</strong>');
+					}
+				},
+				error: function() {
+					$count.html('<strong style="color: #d63638;">' + (mySliderAdmin.strings.error || 'Error loading products') + '</strong>');
+				}
+			});
+		},
+		
+		refreshProducts: function(e) {
+			e.preventDefault();
+			MySliderAdmin.loadProducts();
+		},
+		
+		debounceProductsUpdate: function() {
+			clearTimeout(MySliderAdmin.productsUpdateTimeout);
+			MySliderAdmin.productsUpdateTimeout = setTimeout(function() {
+				MySliderAdmin.loadProducts();
+			}, 500); // Wait 500ms after user stops typing/changing
 		}
 	};
 	

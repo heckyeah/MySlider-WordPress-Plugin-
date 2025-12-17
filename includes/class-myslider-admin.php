@@ -49,6 +49,8 @@ class My_Slider_Admin {
 		add_action( 'wp_ajax_myslider_reorder_slides', array( $this, 'ajax_reorder_slides' ) );
 		add_action( 'wp_ajax_myslider_get_slide', array( $this, 'ajax_get_slide' ) );
 		add_action( 'wp_ajax_myslider_get_attachment_url', array( $this, 'ajax_get_attachment_url' ) );
+		add_action( 'wp_ajax_myslider_update_woocommerce_settings', array( $this, 'ajax_update_woocommerce_settings' ) );
+		add_action( 'wp_ajax_myslider_get_woocommerce_products', array( $this, 'ajax_get_woocommerce_products' ) );
 	}
 	
 	/**
@@ -112,6 +114,10 @@ class My_Slider_Admin {
 					'slideSaved' => __( 'Slide saved successfully!', 'my-slider' ),
 					'sliderSaved' => __( 'Slider saved successfully!', 'my-slider' ),
 					'error' => __( 'An error occurred. Please try again.', 'my-slider' ),
+					'loading' => __( 'Loading...', 'my-slider' ),
+					'product' => __( 'product', 'my-slider' ),
+					'products' => __( 'products', 'my-slider' ),
+					'noProducts' => __( 'No products match the current filters.', 'my-slider' ),
 				),
 			)
 		);
@@ -155,10 +161,17 @@ class My_Slider_Admin {
 			wp_die( __( 'Slider not found.', 'my-slider' ) );
 		}
 		
-		$slides = My_Slider_Database::get_slides( $slider_id );
 		$settings = json_decode( $slider['settings'], true );
+		$slider_type = isset( $settings['slider_type'] ) ? $settings['slider_type'] : 'normal';
 		
-		include MY_SLIDER_PLUGIN_DIR . 'admin/views/slider-edit.php';
+		// Check if this is a WooCommerce Product Slider
+		if ( 'woocommerce' === $slider_type || ( isset( $_GET['type'] ) && 'woocommerce' === $_GET['type'] ) ) {
+			$woocommerce_settings = isset( $settings['woocommerce'] ) ? $settings['woocommerce'] : array();
+			include MY_SLIDER_PLUGIN_DIR . 'admin/views/woocommerce-slider-edit.php';
+		} else {
+			$slides = My_Slider_Database::get_slides( $slider_id );
+			include MY_SLIDER_PLUGIN_DIR . 'admin/views/slider-edit.php';
+		}
 	}
 	
 	/**
@@ -172,10 +185,51 @@ class My_Slider_Admin {
 		}
 		
 		$name = isset( $_POST['name'] ) ? sanitize_text_field( $_POST['name'] ) : '';
+		$slider_type = isset( $_POST['slider_type'] ) ? sanitize_text_field( $_POST['slider_type'] ) : 'normal';
 		$settings = isset( $_POST['settings'] ) ? $_POST['settings'] : array();
 		
 		if ( empty( $name ) ) {
 			wp_send_json_error( array( 'message' => __( 'Slider name is required.', 'my-slider' ) ) );
+		}
+		
+		// Handle WooCommerce Product Slider settings
+		if ( 'woocommerce' === $slider_type ) {
+			$woocommerce_settings = isset( $_POST['woocommerce_settings'] ) ? $_POST['woocommerce_settings'] : array();
+			
+			// Sanitize WooCommerce settings
+			$sanitized_wc_settings = array();
+			
+			if ( isset( $woocommerce_settings['categories'] ) && is_array( $woocommerce_settings['categories'] ) ) {
+				$sanitized_wc_settings['categories'] = array_map( 'intval', $woocommerce_settings['categories'] );
+			}
+			
+			if ( isset( $woocommerce_settings['colors'] ) && is_array( $woocommerce_settings['colors'] ) ) {
+				$sanitized_wc_settings['colors'] = array_map( 'intval', $woocommerce_settings['colors'] );
+			}
+			
+			if ( isset( $woocommerce_settings['price_min'] ) ) {
+				$sanitized_wc_settings['price_min'] = floatval( $woocommerce_settings['price_min'] );
+			}
+			
+			if ( isset( $woocommerce_settings['price_max'] ) ) {
+				$sanitized_wc_settings['price_max'] = floatval( $woocommerce_settings['price_max'] );
+			}
+			
+			// Handle on_sale checkbox - explicitly set to false if not checked
+		$sanitized_wc_settings['on_sale'] = false;
+		if ( isset( $woocommerce_settings['on_sale'] ) ) {
+			// Check if it's "1", 1, true, or "true"
+			$on_sale_value = $woocommerce_settings['on_sale'];
+			$sanitized_wc_settings['on_sale'] = ( $on_sale_value === '1' || $on_sale_value === 1 || $on_sale_value === true || $on_sale_value === 'true' );
+		}
+			$sanitized_wc_settings['limit'] = isset( $woocommerce_settings['limit'] ) ? intval( $woocommerce_settings['limit'] ) : 10;
+			$sanitized_wc_settings['orderby'] = isset( $woocommerce_settings['orderby'] ) ? sanitize_text_field( $woocommerce_settings['orderby'] ) : 'date';
+			$sanitized_wc_settings['order'] = isset( $woocommerce_settings['order'] ) ? sanitize_text_field( $woocommerce_settings['order'] ) : 'DESC';
+			
+			$settings['slider_type'] = 'woocommerce';
+			$settings['woocommerce'] = $sanitized_wc_settings;
+		} else {
+			$settings['slider_type'] = 'normal';
 		}
 		
 		// Generate unique shortcode
@@ -188,10 +242,15 @@ class My_Slider_Admin {
 		) );
 		
 		if ( $slider_id ) {
+			$redirect_url = admin_url( 'admin.php?page=my-slider&action=edit&slider_id=' . $slider_id );
+			if ( 'woocommerce' === $slider_type ) {
+				$redirect_url = admin_url( 'admin.php?page=my-slider&action=edit&slider_id=' . $slider_id . '&type=woocommerce' );
+			}
+			
 			wp_send_json_success( array(
 				'slider_id' => $slider_id,
 				'shortcode' => $shortcode,
-				'redirect' => admin_url( 'admin.php?page=my-slider&action=edit&slider_id=' . $slider_id ),
+				'redirect' => $redirect_url,
 			) );
 		} else {
 			wp_send_json_error( array( 'message' => __( 'Failed to create slider.', 'my-slider' ) ) );
@@ -213,6 +272,13 @@ class My_Slider_Admin {
 		
 		if ( ! $slider_id ) {
 			wp_send_json_error( array( 'message' => __( 'Invalid slider ID.', 'my-slider' ) ) );
+		}
+		
+		// Get current slider to preserve slider_type and woocommerce settings
+		$current_slider = My_Slider_Database::get_slider( $slider_id );
+		$current_settings = $current_slider ? json_decode( $current_slider['settings'], true ) : array();
+		if ( ! is_array( $current_settings ) ) {
+			$current_settings = array();
 		}
 		
 		// Get settings - try JSON string first, then fallback to array
@@ -237,6 +303,14 @@ class My_Slider_Admin {
 			'height' => 'fixed',
 		);
 		
+		// Preserve slider_type and woocommerce settings from current slider
+		if ( isset( $current_settings['slider_type'] ) ) {
+			$default_settings['slider_type'] = $current_settings['slider_type'];
+		}
+		if ( isset( $current_settings['woocommerce'] ) ) {
+			$default_settings['woocommerce'] = $current_settings['woocommerce'];
+		}
+		
 		// Merge with defaults, then override with submitted values
 		$final_settings = $default_settings;
 		if ( ! empty( $settings ) && is_array( $settings ) ) {
@@ -253,6 +327,9 @@ class My_Slider_Admin {
 			if ( isset( $settings['loop'] ) ) {
 				$final_settings['loop'] = filter_var( $settings['loop'], FILTER_VALIDATE_BOOLEAN );
 			}
+			if ( isset( $settings['show_name'] ) ) {
+				$final_settings['show_name'] = filter_var( $settings['show_name'], FILTER_VALIDATE_BOOLEAN );
+			}
 			
 			// Ensure speed is a number
 			if ( isset( $settings['speed'] ) ) {
@@ -263,6 +340,9 @@ class My_Slider_Admin {
 			if ( isset( $settings['effect'] ) ) {
 				$final_settings['effect'] = sanitize_text_field( $settings['effect'] );
 			}
+			if ( isset( $settings['custom_class'] ) ) {
+				$final_settings['custom_class'] = sanitize_text_field( $settings['custom_class'] );
+			}
 			if ( isset( $settings['height'] ) ) {
 				$height_value = sanitize_text_field( $settings['height'] );
 				// If custom height with vh, validate and format it
@@ -271,11 +351,40 @@ class My_Slider_Admin {
 					// Clamp between 10 and 100
 					$vh = max( 10, min( 100, $vh ) );
 					$final_settings['height'] = $vh . 'vh';
-				} elseif ( in_array( $height_value, array( 'fixed', 'full' ), true ) ) {
+				} elseif ( in_array( $height_value, array( 'fixed', 'full', 'auto' ), true ) ) {
 					$final_settings['height'] = $height_value;
 				} else {
 					$final_settings['height'] = 'fixed';
 				}
+			}
+			
+			// Preserve WooCommerce slider settings (slides_per_view, space_between, etc.)
+			if ( isset( $settings['slides_per_view'] ) && is_array( $settings['slides_per_view'] ) ) {
+				$final_settings['slides_per_view'] = array(
+					'desktop' => isset( $settings['slides_per_view']['desktop'] ) ? floatval( $settings['slides_per_view']['desktop'] ) : 4,
+					'tablet' => isset( $settings['slides_per_view']['tablet'] ) ? floatval( $settings['slides_per_view']['tablet'] ) : 3,
+					'mobile' => isset( $settings['slides_per_view']['mobile'] ) ? floatval( $settings['slides_per_view']['mobile'] ) : 1,
+				);
+			}
+			
+			if ( isset( $settings['space_between'] ) ) {
+				$final_settings['space_between'] = intval( $settings['space_between'] );
+			}
+			
+			if ( isset( $settings['speed_transition'] ) ) {
+				$final_settings['speed_transition'] = intval( $settings['speed_transition'] );
+			}
+			
+			if ( isset( $settings['grab_cursor'] ) ) {
+				$final_settings['grab_cursor'] = filter_var( $settings['grab_cursor'], FILTER_VALIDATE_BOOLEAN );
+			}
+			
+			if ( isset( $settings['centered_slides'] ) ) {
+				$final_settings['centered_slides'] = filter_var( $settings['centered_slides'], FILTER_VALIDATE_BOOLEAN );
+			}
+			
+			if ( isset( $settings['navigation_type'] ) ) {
+				$final_settings['navigation_type'] = sanitize_text_field( $settings['navigation_type'] );
 			}
 		}
 		$settings = $final_settings;
@@ -552,6 +661,215 @@ class My_Slider_Admin {
 		} else {
 			wp_send_json_error( array( 'message' => __( 'Attachment not found.', 'my-slider' ) ) );
 		}
+	}
+	
+	/**
+	 * AJAX: Update WooCommerce settings
+	 */
+	public function ajax_update_woocommerce_settings() {
+		check_ajax_referer( 'my-slider-admin', 'nonce' );
+		
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'my-slider' ) ) );
+		}
+		
+		$slider_id = isset( $_POST['slider_id'] ) ? intval( $_POST['slider_id'] ) : 0;
+		
+		if ( ! $slider_id ) {
+			wp_send_json_error( array( 'message' => __( 'Invalid slider ID.', 'my-slider' ) ) );
+		}
+		
+		// Get current slider settings
+		$slider = My_Slider_Database::get_slider( $slider_id );
+		if ( ! $slider ) {
+			wp_send_json_error( array( 'message' => __( 'Slider not found.', 'my-slider' ) ) );
+		}
+		
+		$settings = json_decode( $slider['settings'], true );
+		if ( ! is_array( $settings ) ) {
+			$settings = array();
+		}
+		
+		// Sanitize WooCommerce settings
+		$woocommerce_settings = isset( $_POST['woocommerce_settings'] ) ? $_POST['woocommerce_settings'] : array();
+		$sanitized_wc_settings = array();
+		
+		if ( isset( $woocommerce_settings['categories'] ) && is_array( $woocommerce_settings['categories'] ) ) {
+			$sanitized_wc_settings['categories'] = array_map( 'intval', $woocommerce_settings['categories'] );
+		}
+		
+		if ( isset( $woocommerce_settings['colors'] ) && is_array( $woocommerce_settings['colors'] ) ) {
+			$sanitized_wc_settings['colors'] = array_map( 'intval', $woocommerce_settings['colors'] );
+		}
+		
+		if ( isset( $woocommerce_settings['price_min'] ) && $woocommerce_settings['price_min'] !== '' ) {
+			$sanitized_wc_settings['price_min'] = floatval( $woocommerce_settings['price_min'] );
+		}
+		
+		if ( isset( $woocommerce_settings['price_max'] ) && $woocommerce_settings['price_max'] !== '' ) {
+			$sanitized_wc_settings['price_max'] = floatval( $woocommerce_settings['price_max'] );
+		}
+		
+		// Handle on_sale checkbox - explicitly set to false if not checked
+		$sanitized_wc_settings['on_sale'] = false;
+		if ( isset( $woocommerce_settings['on_sale'] ) ) {
+			// Check if it's "1", 1, true, or "true"
+			$on_sale_value = $woocommerce_settings['on_sale'];
+			$sanitized_wc_settings['on_sale'] = ( $on_sale_value === '1' || $on_sale_value === 1 || $on_sale_value === true || $on_sale_value === 'true' );
+		}
+		$sanitized_wc_settings['limit'] = isset( $woocommerce_settings['limit'] ) ? intval( $woocommerce_settings['limit'] ) : 10;
+		$sanitized_wc_settings['orderby'] = isset( $woocommerce_settings['orderby'] ) ? sanitize_text_field( $woocommerce_settings['orderby'] ) : 'date';
+		$sanitized_wc_settings['order'] = isset( $woocommerce_settings['order'] ) ? sanitize_text_field( $woocommerce_settings['order'] ) : 'DESC';
+		
+		// Update settings
+		$settings['woocommerce'] = $sanitized_wc_settings;
+		
+		$result = My_Slider_Database::update_slider( $slider_id, array(
+			'settings' => $settings,
+		) );
+		
+		if ( $result ) {
+			wp_send_json_success( array( 'message' => __( 'WooCommerce settings updated successfully.', 'my-slider' ) ) );
+		} else {
+			wp_send_json_error( array( 'message' => __( 'Failed to update WooCommerce settings.', 'my-slider' ) ) );
+		}
+	}
+	
+	/**
+	 * AJAX: Get WooCommerce products based on filter settings
+	 */
+	public function ajax_get_woocommerce_products() {
+		check_ajax_referer( 'my-slider-admin', 'nonce' );
+		
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'my-slider' ) ) );
+		}
+		
+		if ( ! class_exists( 'WooCommerce' ) ) {
+			wp_send_json_error( array( 'message' => __( 'WooCommerce is not active.', 'my-slider' ) ) );
+		}
+		
+		// Get filter settings from POST
+		$woocommerce_settings = isset( $_POST['woocommerce_settings'] ) ? $_POST['woocommerce_settings'] : array();
+		
+		// Build query args using WP_Query - this ensures all product types are included
+		$args = array(
+			'post_type'      => 'product',
+			'post_status'    => 'publish',
+			'posts_per_page' => -1, // Get all matching products
+			'fields'         => 'ids',
+		);
+		
+		$tax_query = array( 'relation' => 'AND' );
+		$meta_query = array();
+		
+		// Categories filter
+		if ( isset( $woocommerce_settings['categories'] ) && is_array( $woocommerce_settings['categories'] ) && ! empty( $woocommerce_settings['categories'] ) ) {
+			$tax_query[] = array(
+				'taxonomy' => 'product_cat',
+				'field'    => 'term_id',
+				'terms'    => array_map( 'intval', $woocommerce_settings['categories'] ),
+				'operator' => 'IN',
+			);
+		}
+		
+		// Colors filter (product attribute)
+		if ( isset( $woocommerce_settings['colors'] ) && is_array( $woocommerce_settings['colors'] ) && ! empty( $woocommerce_settings['colors'] ) ) {
+			$tax_query[] = array(
+				'taxonomy' => 'pa_color',
+				'field'    => 'term_id',
+				'terms'    => array_map( 'intval', $woocommerce_settings['colors'] ),
+				'operator' => 'IN',
+			);
+		}
+		
+		// Price range filter
+		if ( isset( $woocommerce_settings['price_min'] ) && $woocommerce_settings['price_min'] !== '' ) {
+			$min_price = floatval( $woocommerce_settings['price_min'] );
+		} else {
+			$min_price = 0;
+		}
+		
+		if ( isset( $woocommerce_settings['price_max'] ) && $woocommerce_settings['price_max'] !== '' ) {
+			$max_price = floatval( $woocommerce_settings['price_max'] );
+		} else {
+			$max_price = 999999;
+		}
+		
+		if ( $min_price > 0 || $max_price < 999999 ) {
+			$meta_query[] = array(
+				'key'     => '_price',
+				'value'   => array( $min_price, $max_price ),
+				'compare' => 'BETWEEN',
+				'type'    => 'DECIMAL',
+			);
+		}
+		
+		// On sale filter - check if explicitly set to true
+		$on_sale_enabled = false;
+		if ( isset( $woocommerce_settings['on_sale'] ) ) {
+			$on_sale_value = $woocommerce_settings['on_sale'];
+			$on_sale_enabled = ( $on_sale_value === true || $on_sale_value === '1' || $on_sale_value === 1 || $on_sale_value === 'true' );
+		}
+		
+		if ( $on_sale_enabled ) {
+			$on_sale_ids = wc_get_product_ids_on_sale();
+			if ( ! empty( $on_sale_ids ) ) {
+				if ( ! isset( $args['post__in'] ) ) {
+					$args['post__in'] = $on_sale_ids;
+				} else {
+					$args['post__in'] = array_intersect( $args['post__in'], $on_sale_ids );
+				}
+			} else {
+				// No products on sale, return empty result
+				wp_send_json_success( array(
+					'count'    => 0,
+					'products' => array(),
+				) );
+				return;
+			}
+		}
+		
+		// Add tax query if we have any taxonomy filters
+		if ( ! empty( $tax_query ) ) {
+			// If we have more than just the relation, add the tax query
+			if ( count( $tax_query ) > 1 ) {
+				$args['tax_query'] = $tax_query;
+			}
+		}
+		
+		// Add meta query if we have price filters
+		if ( ! empty( $meta_query ) ) {
+			$args['meta_query'] = $meta_query;
+		}
+		
+		// Execute query - WP_Query should include all product types by default
+		// We don't filter by product_type taxonomy, so all types are included
+		$query = new WP_Query( $args );
+		
+		$product_ids = $query->posts;
+		$total_count = $query->found_posts;
+		
+		// Get product names
+		$products = array();
+		if ( ! empty( $product_ids ) ) {
+			foreach ( $product_ids as $product_id ) {
+				$product = wc_get_product( $product_id );
+				if ( $product && is_a( $product, 'WC_Product' ) ) {
+					$products[] = array(
+						'id'   => $product_id,
+						'name' => $product->get_name(),
+					);
+				}
+			}
+		}
+		
+		wp_reset_postdata();
+		
+		wp_send_json_success( array(
+			'count'    => $total_count,
+			'products' => $products,
+		) );
 	}
 }
 

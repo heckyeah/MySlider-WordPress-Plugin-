@@ -63,17 +63,24 @@ class My_Slider_Shortcode {
 			return '';
 		}
 		
-		// Get slides
-		$slides = My_Slider_Database::get_slides( $slider['id'] );
-		
-		if ( empty( $slides ) ) {
-			return '';
-		}
-		
 		// Parse settings
 		$settings = json_decode( $slider['settings'], true );
 		if ( ! is_array( $settings ) ) {
 			$settings = array();
+		}
+		
+		// Check if this is a WooCommerce product slider
+		$slider_type = isset( $settings['slider_type'] ) ? $settings['slider_type'] : 'normal';
+		
+		if ( 'woocommerce' === $slider_type ) {
+			return $this->render_woocommerce_product_slider( $slider, $settings );
+		}
+		
+		// Get slides for normal slider
+		$slides = My_Slider_Database::get_slides( $slider['id'] );
+		
+		if ( empty( $slides ) ) {
+			return '';
 		}
 		
 		// Enqueue frontend assets
@@ -84,21 +91,40 @@ class My_Slider_Shortcode {
 		
 		// Build HTML
 		ob_start();
-		?>
-		<?php
-		// Get height setting
-		$height_setting = isset( $settings['height'] ) ? $settings['height'] : 'fixed';
-		$height_style = '';
-		if ( 'full' === $height_setting ) {
-			$height_style = 'height: 100vh;';
-		} elseif ( preg_match( '/^(\d+)vh$/i', $height_setting, $matches ) ) {
-			$vh_value = intval( $matches[1] );
-			$height_style = 'height: ' . $vh_value . 'vh;';
-		} else {
-			$height_style = 'height: 600px;';
+		
+		// Get custom class if set
+		$custom_class = isset( $settings['custom_class'] ) ? sanitize_text_field( $settings['custom_class'] ) : '';
+		$section_classes = 'myslider-section';
+		if ( ! empty( $custom_class ) ) {
+			// Sanitize and add custom classes
+			$custom_classes = array_map( 'sanitize_html_class', explode( ' ', $custom_class ) );
+			$section_classes .= ' ' . implode( ' ', $custom_classes );
 		}
 		?>
-		<div class="myslider-container" id="<?php echo esc_attr( $slider_id ); ?>" data-slider-id="<?php echo esc_attr( $slider['id'] ); ?>" data-settings="<?php echo esc_attr( wp_json_encode( $settings ) ); ?>" data-height="<?php echo esc_attr( $height_setting ); ?>" style="<?php echo esc_attr( $height_style ); ?>">
+		<section class="<?php echo esc_attr( $section_classes ); ?>">
+			<?php 
+			// Check if slider name should be displayed
+			$show_name = isset( $settings['show_name'] ) ? (bool) $settings['show_name'] : true; // Default to true for backward compatibility
+			if ( $show_name && ! empty( $slider['name'] ) ) : 
+			?>
+				<div class="myslider-title-wrapper">
+					<h2 class="myslider-title"><?php echo esc_html( $slider['name'] ); ?></h2>
+				</div>
+			<?php endif; ?>
+			<?php
+			// Get height setting
+			$height_setting = isset( $settings['height'] ) ? $settings['height'] : 'fixed';
+			$height_style = '';
+			if ( 'full' === $height_setting ) {
+				$height_style = 'height: 100vh;';
+			} elseif ( preg_match( '/^(\d+)vh$/i', $height_setting, $matches ) ) {
+				$vh_value = intval( $matches[1] );
+				$height_style = 'height: ' . $vh_value . 'vh;';
+			} else {
+				$height_style = 'height: 600px;';
+			}
+			?>
+			<div class="myslider-container" id="<?php echo esc_attr( $slider_id ); ?>" data-slider-id="<?php echo esc_attr( $slider['id'] ); ?>" data-settings="<?php echo esc_attr( wp_json_encode( $settings ) ); ?>" data-height="<?php echo esc_attr( $height_setting ); ?>" style="<?php echo esc_attr( $height_style ); ?>">
 			<div class="swiper myslider-swiper">
 				<div class="swiper-wrapper">
 					<?php foreach ( $slides as $slide ) : 
@@ -126,6 +152,7 @@ class My_Slider_Shortcode {
 				<?php endif; ?>
 			</div>
 		</div>
+		</section>
 		<?php
 		return ob_get_clean();
 	}
@@ -394,6 +421,249 @@ class My_Slider_Shortcode {
 			</div>
 		</div>
 		<?php
+	}
+	
+	/**
+	 * Render WooCommerce product slider
+	 *
+	 * @param array $slider   Slider data
+	 * @param array $settings Slider settings
+	 * @return string
+	 */
+	private function render_woocommerce_product_slider( $slider, $settings ) {
+		if ( ! class_exists( 'WooCommerce' ) ) {
+			return '';
+		}
+		
+		$woocommerce_settings = isset( $settings['woocommerce'] ) ? $settings['woocommerce'] : array();
+		
+		// Ensure we have a valid settings array
+		if ( ! is_array( $woocommerce_settings ) ) {
+			$woocommerce_settings = array();
+		}
+		
+		// Build query args using WP_Query - this ensures all product types are included
+		$args = array(
+			'post_type'      => 'product',
+			'post_status'    => 'publish',
+			'posts_per_page' => isset( $woocommerce_settings['limit'] ) && $woocommerce_settings['limit'] > 0 ? intval( $woocommerce_settings['limit'] ) : 10,
+		);
+		
+		$tax_query = array( 'relation' => 'AND' );
+		$meta_query = array();
+		
+		// Categories filter
+		if ( isset( $woocommerce_settings['categories'] ) && is_array( $woocommerce_settings['categories'] ) && ! empty( $woocommerce_settings['categories'] ) ) {
+			$tax_query[] = array(
+				'taxonomy' => 'product_cat',
+				'field'    => 'term_id',
+				'terms'    => array_map( 'intval', $woocommerce_settings['categories'] ),
+				'operator' => 'IN',
+			);
+		}
+		
+		// Colors filter (product attribute)
+		if ( isset( $woocommerce_settings['colors'] ) && is_array( $woocommerce_settings['colors'] ) && ! empty( $woocommerce_settings['colors'] ) ) {
+			$tax_query[] = array(
+				'taxonomy' => 'pa_color',
+				'field'    => 'term_id',
+				'terms'    => array_map( 'intval', $woocommerce_settings['colors'] ),
+				'operator' => 'IN',
+			);
+		}
+		
+		// Price range filter
+		$min_price = isset( $woocommerce_settings['price_min'] ) && $woocommerce_settings['price_min'] !== '' ? floatval( $woocommerce_settings['price_min'] ) : 0;
+		$max_price = isset( $woocommerce_settings['price_max'] ) && $woocommerce_settings['price_max'] !== '' ? floatval( $woocommerce_settings['price_max'] ) : 999999;
+		
+		if ( $min_price > 0 || $max_price < 999999 ) {
+			$meta_query[] = array(
+				'key'     => '_price',
+				'value'   => array( $min_price, $max_price ),
+				'compare' => 'BETWEEN',
+				'type'    => 'DECIMAL',
+			);
+		}
+		
+		// On sale filter - check if explicitly set to true
+		$on_sale_enabled = false;
+		if ( isset( $woocommerce_settings['on_sale'] ) ) {
+			$on_sale_value = $woocommerce_settings['on_sale'];
+			$on_sale_enabled = ( $on_sale_value === true || $on_sale_value === '1' || $on_sale_value === 1 || $on_sale_value === 'true' );
+		}
+		
+		if ( $on_sale_enabled ) {
+			$on_sale_ids = wc_get_product_ids_on_sale();
+			if ( ! empty( $on_sale_ids ) ) {
+				if ( ! isset( $args['post__in'] ) ) {
+					$args['post__in'] = $on_sale_ids;
+				} else {
+					$args['post__in'] = array_intersect( $args['post__in'], $on_sale_ids );
+				}
+			} else {
+				// No products on sale, return empty
+				return '';
+			}
+		}
+		
+		// Order by
+		$orderby = isset( $woocommerce_settings['orderby'] ) ? $woocommerce_settings['orderby'] : 'date';
+		$order = isset( $woocommerce_settings['order'] ) ? $woocommerce_settings['order'] : 'DESC';
+		
+		switch ( $orderby ) {
+			case 'price':
+				$args['meta_key'] = '_price';
+				$args['orderby'] = 'meta_value_num';
+				$args['order'] = $order;
+				break;
+			case 'popularity':
+				$args['meta_key'] = 'total_sales';
+				$args['orderby'] = 'meta_value_num';
+				$args['order'] = $order;
+				break;
+			case 'rating':
+				$args['meta_key'] = '_wc_average_rating';
+				$args['orderby'] = 'meta_value_num';
+				$args['order'] = $order;
+				break;
+			case 'title':
+				$args['orderby'] = 'title';
+				$args['order'] = $order;
+				break;
+			default:
+				$args['orderby'] = 'date';
+				$args['order'] = $order;
+		}
+		
+		// Add tax query if we have any taxonomy filters
+		if ( ! empty( $tax_query ) ) {
+			// If we have more than just the relation, add the tax query
+			if ( count( $tax_query ) > 1 ) {
+				$args['tax_query'] = $tax_query;
+			}
+		}
+		
+		// Add meta query if we have price filters
+		if ( ! empty( $meta_query ) ) {
+			$args['meta_query'] = $meta_query;
+		}
+		
+		// Execute query - WP_Query will include all product types by default
+		// We don't filter by product_type taxonomy, so simple, variable, grouped, and external products are all included
+		$query = new WP_Query( $args );
+		
+		if ( ! $query->have_posts() ) {
+			wp_reset_postdata();
+			return '';
+		}
+		
+		// Enqueue frontend assets
+		My_Slider_Frontend::enqueue_assets();
+		
+		// Generate unique ID for this slider instance
+		$slider_id = 'myslider-' . $slider['id'] . '-' . uniqid();
+		
+		// Get height setting - default to auto for product sliders
+		$height_setting = isset( $settings['height'] ) ? $settings['height'] : 'auto';
+		$height_style = '';
+		if ( 'full' === $height_setting ) {
+			$height_style = 'height: 100vh;';
+		} elseif ( preg_match( '/^(\d+)vh$/i', $height_setting, $matches ) ) {
+			$vh_value = intval( $matches[1] );
+			$height_style = 'height: ' . $vh_value . 'vh;';
+		} elseif ( 'fixed' === $height_setting ) {
+			$height_style = 'height: 600px;';
+		}
+		// For 'auto', no height style is set, letting content determine height
+		
+		// Determine navigation type
+		$navigation_type = isset( $settings['navigation_type'] ) ? $settings['navigation_type'] : 'both';
+		$show_navigation = ( 'both' === $navigation_type || 'arrows' === $navigation_type );
+		$show_pagination = ( 'both' === $navigation_type || 'dots' === $navigation_type );
+		
+		ob_start();
+		
+		// Get custom class if set
+		$custom_class = isset( $settings['custom_class'] ) ? sanitize_text_field( $settings['custom_class'] ) : '';
+		$section_classes = 'myslider-section';
+		if ( ! empty( $custom_class ) ) {
+			// Sanitize and add custom classes
+			$custom_classes = array_map( 'sanitize_html_class', explode( ' ', $custom_class ) );
+			$section_classes .= ' ' . implode( ' ', $custom_classes );
+		}
+		?>
+		<section class="<?php echo esc_attr( $section_classes ); ?>">
+			<?php 
+			// Check if slider name should be displayed
+			$show_name = isset( $settings['show_name'] ) ? (bool) $settings['show_name'] : true; // Default to true for backward compatibility
+			if ( $show_name && ! empty( $slider['name'] ) ) : 
+			?>
+				<div class="myslider-title-wrapper">
+					<h2 class="myslider-title"><?php echo esc_html( $slider['name'] ); ?></h2>
+				</div>
+			<?php endif; ?>
+			<div class="myslider-container myslider-woocommerce front-page-product-slider" id="<?php echo esc_attr( $slider_id ); ?>" data-slider-id="<?php echo esc_attr( $slider['id'] ); ?>" data-settings="<?php echo esc_attr( wp_json_encode( $settings ) ); ?>" data-height="<?php echo esc_attr( $height_setting ); ?>" style="<?php echo esc_attr( $height_style ); ?>">
+			<div class="product-slider-container">
+				<div class="swiper product-slider-swiper myslider-swiper">
+					<div class="swiper-wrapper">
+						<?php 
+						while ( $query->have_posts() ) : $query->the_post(); 
+							$product = wc_get_product( get_the_ID() );
+							
+							if ( ! $product || ! is_a( $product, 'WC_Product' ) ) {
+								continue;
+							}
+						?>
+							<div class="swiper-slide">
+								<div class="product-slide-item">
+									<?php
+									// Product image
+									$image_id = $product->get_image_id();
+									if ( $image_id ) {
+										$image_url = wp_get_attachment_image_url( $image_id, 'woocommerce_thumbnail' );
+										$image_alt = get_post_meta( $image_id, '_wp_attachment_image_alt', true );
+										?>
+										<div class="product-image">
+											<a href="<?php echo esc_url( $product->get_permalink() ); ?>">
+												<img src="<?php echo esc_url( $image_url ); ?>" alt="<?php echo esc_attr( $image_alt ? $image_alt : $product->get_name() ); ?>" />
+											</a>
+											<?php if ( $product->is_on_sale() ) : ?>
+												<span class="product-badge sale-badge"><?php esc_html_e( 'Sale', 'my-slider' ); ?></span>
+											<?php endif; ?>
+										</div>
+										<?php
+									}
+									?>
+									<div class="product-info">
+										<h3 class="product-title">
+											<a href="<?php echo esc_url( $product->get_permalink() ); ?>">
+												<?php echo esc_html( $product->get_name() ); ?>
+											</a>
+										</h3>
+										<div class="product-price">
+											<?php echo $product->get_price_html(); ?>
+										</div>
+									</div>
+								</div>
+							</div>
+						<?php endwhile; ?>
+					</div>
+					
+					<?php if ( $show_navigation ) : ?>
+						<div class="swiper-button-next"></div>
+						<div class="swiper-button-prev"></div>
+					<?php endif; ?>
+					
+					<?php if ( $show_pagination ) : ?>
+						<div class="swiper-pagination"></div>
+					<?php endif; ?>
+				</div>
+			</div>
+		</div>
+		</section>
+		<?php
+		wp_reset_postdata();
+		return ob_get_clean();
 	}
 }
 

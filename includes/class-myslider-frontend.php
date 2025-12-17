@@ -176,6 +176,9 @@ class My_Slider_Frontend {
 					var paginationEnabled = (settings.hasOwnProperty('pagination')) ? (settings.pagination === true || settings.pagination === 'true' || settings.pagination === 1) : true;
 					var loopEnabled = (settings.hasOwnProperty('loop')) ? (settings.loop === true || settings.loop === 'true' || settings.loop === 1) : true;
 					
+					// Check if this is a WooCommerce product slider
+					var isWooCommerceSlider = container.classList.contains('myslider-woocommerce');
+					
 					var swiperConfig = {
 						slidesPerView: 1,
 						spaceBetween: 0,
@@ -185,8 +188,75 @@ class My_Slider_Frontend {
 							disableOnInteraction: false,
 						} : false,
 						effect: settings.effect || 'slide',
-						speed: 600,
+						speed: settings.speed_transition || 600,
 					};
+					
+					// Handle WooCommerce product slider with responsive breakpoints
+					// Use default values if slides_per_view is not set
+					if (isWooCommerceSlider) {
+						if (!settings.slides_per_view) {
+							settings.slides_per_view = {
+								mobile: 1,
+								tablet: 3,
+								desktop: 4
+							};
+						}
+					}
+					
+					if (isWooCommerceSlider && settings.slides_per_view) {
+						var slidesPerView = settings.slides_per_view;
+						var spaceBetween = settings.space_between || 20;
+						
+						// Set default mobile value
+						var mobileSlides = parseFloat(slidesPerView.mobile) || 1;
+						var tabletSlides = parseFloat(slidesPerView.tablet) || 3;
+						var desktopSlides = parseFloat(slidesPerView.desktop) || 4;
+						
+						// Set base config for mobile
+						swiperConfig.spaceBetween = spaceBetween;
+						swiperConfig.slidesPerView = mobileSlides;
+						
+						// Add responsive breakpoints (Swiper uses min-width, so values apply from that width and up)
+						swiperConfig.breakpoints = {};
+						
+						// Tablet breakpoint (768px - standard tablet size)
+						if (tabletSlides && tabletSlides !== mobileSlides) {
+							swiperConfig.breakpoints[768] = {
+								slidesPerView: tabletSlides,
+								spaceBetween: spaceBetween
+							};
+						}
+						
+						// Desktop breakpoint (1024px)
+						if (desktopSlides && desktopSlides !== tabletSlides) {
+							swiperConfig.breakpoints[1024] = {
+								slidesPerView: desktopSlides,
+								spaceBetween: spaceBetween
+							};
+						}
+						
+						// Debug logging (remove in production if needed)
+						if (window.console && console.log) {
+							console.log('MySlider WooCommerce Config:', {
+								mobile: mobileSlides,
+								tablet: tabletSlides,
+								desktop: desktopSlides,
+								breakpoints: swiperConfig.breakpoints
+							});
+						}
+					} else if (settings.space_between !== undefined) {
+						swiperConfig.spaceBetween = settings.space_between;
+					}
+					
+					// Add grab cursor if enabled
+					if (settings.grab_cursor !== false) {
+						swiperConfig.grabCursor = true;
+					}
+					
+					// Add centered slides if enabled
+					if (settings.centered_slides === true) {
+						swiperConfig.centeredSlides = true;
+					}
 					
 					// Only add navigation if enabled AND elements exist
 					var nextBtn = container.querySelector('.swiper-button-next');
